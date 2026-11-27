@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Incident AI Desk</title>
+<style>
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#e8edf7;background:#0b1020}
+*{box-sizing:border-box}body{margin:0}.wrap{max-width:1050px;margin:auto;padding:34px 20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:26px}
+h1{font-size:25px;margin:0 0 6px}.muted{color:#98a5bd;font-size:14px}
+.pill{border:1px solid #31415f;border-radius:30px;padding:8px 12px;color:#a9c7ff;font-size:12px}
+.panel{background:#121a2d;border:1px solid #25324b;border-radius:15px;padding:20px;margin-bottom:18px}
+label{display:block;font-weight:600;margin-bottom:10px}textarea{width:100%;min-height:115px;resize:vertical;background:#0b1324;border:1px solid #34425d;border-radius:10px;padding:14px;color:white;font:inherit}
+button{background:#5b8cff;color:white;border:0;border-radius:9px;padding:11px 16px;font-weight:700;cursor:pointer;margin-top:12px}
+button.secondary{background:#263653}button:disabled{opacity:.5;cursor:wait}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.metric{background:#0b1324;padding:14px;border-radius:10px}.metric small{color:#98a5bd}.metric strong{display:block;font-size:18px;margin-top:6px}
+.result{display:none}.recommend{padding-left:20px;color:#c5d0e3;line-height:1.7}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.status{color:#8ce0b2}.error{color:#ff9d9d;white-space:pre-wrap}.history-item{padding:12px 0;border-bottom:1px solid #26324a}
+@media(max-width:650px){.grid{grid-template-columns:1fr 1fr}header{align-items:flex-start;flex-direction:column}}
+</style></head>
+<body><main class="wrap">
+<header><div><h1>Incident AI Desk</h1><div class="muted">Slack-powered incident triage and ticket automation</div></div><span class="pill">● SYSTEM READY</span></header>
+<section class="panel">
+<label for="message">Describe the incident</label>
+<textarea id="message" placeholder="Example: Production API is returning 500 errors and users cannot log in since 10:15 AM."></textarea>
+<div class="row"><button id="analyze" onclick="analyze()">Analyze incident</button><span class="muted">AI triage · Human approval before ticket creation</span></div>
+<div id="error" class="error"></div>
+</section>
+<section id="result" class="panel result">
+<div class="row" style="justify-content:space-between"><h2 id="title" style="font-size:19px"></h2><span id="status" class="pill">ANALYZED</span></div>
+<div class="grid">
+<div class="metric"><small>Priority</small><strong id="priority"></strong></div>
+<div class="metric"><small>Category</small><strong id="category"></strong></div>
+<div class="metric"><small>Impact / Urgency</small><strong id="impact"></strong></div>
+</div>
+<h3>AI summary</h3><p id="summary" class="muted"></p>
+<h3>Recommended actions</h3><ol id="recommendations" class="recommend"></ol>
+<div class="row"><button id="ticket" onclick="createTicket()">Confirm & create ServiceNow ticket</button><span id="ticketMessage" class="status"></span></div>
+</section>
+<section class="panel"><div class="row" style="justify-content:space-between"><h2 style="font-size:18px">Recent incidents</h2><button class="secondary" onclick="loadHistory()">Refresh</button></div><div id="history" class="muted">No incidents yet.</div></section>
+</main>
+<script>
+let currentId=null;
+async function analyze(){
+ const msg=document.getElementById('message').value.trim(), btn=document.getElementById('analyze');
+ document.getElementById('error').textContent='';
+ if(msg.length<5){document.getElementById('error').textContent='Please enter an incident message (at least 5 characters).';return}
+ btn.disabled=true;btn.textContent='Analyzing...';
+ try{
+  const r=await fetch('/api/incidents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'Analysis failed');
+  currentId=d.id;document.getElementById('result').style.display='block';
+  document.getElementById('title').textContent=d.title;document.getElementById('priority').textContent=d.priority;
+  document.getElementById('category').textContent=d.category;document.getElementById('impact').textContent=d.impact+' / '+d.urgency;
+  document.getElementById('summary').textContent=d.summary;document.getElementById('status').textContent='ANALYZED';
+  document.getElementById('recommendations').innerHTML='';d.recommendations.forEach(x=>{let li=document.createElement('li');li.textContent=x;document.getElementById('recommendations').appendChild(li)});
+  document.getElementById('ticketMessage').textContent='';document.getElementById('ticket').disabled=false;
+  loadHistory();
+ }catch(e){document.getElementById('error').textContent=e.message}
+ finally{btn.disabled=false;btn.textContent='Analyze incident'}
+}
+async function createTicket(){
+ if(!currentId)return;const btn=document.getElementById('ticket');btn.disabled=true;btn.textContent='Creating ticket...';
+ try{const r=await fetch(`/api/incidents/${currentId}/create-ticket`,{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Ticket creation failed');
+ document.getElementById('ticketMessage').textContent=`${d.message} Ticket: ${d.ticket_id}`;
+ document.getElementById('status').textContent='TICKET CREATED';loadHistory();
+ }catch(e){document.getElementById('ticketMessage').textContent=e.message;btn.disabled=false}
+ finally{btn.textContent='Confirm & create ServiceNow ticket'}
+}
+async function loadHistory(){
+ const el=document.getElementById('history');try{const r=await fetch('/api/incidents');const data=await r.json();
+ if(!data.length){el.textContent='No incidents yet.';return}el.innerHTML='';
+ data.forEach(x=>{const div=document.createElement('div');div.className='history-item';
+ const b=document.createElement('strong');b.textContent=`#${x.id} · ${x.priority} · ${x.title}`;
+ const p=document.createElement('div');p.className='muted';p.textContent=`${x.category} · ${x.status}${x.ticket_id?' · '+x.ticket_id:''}`;
+ div.append(b,p);el.appendChild(div)});
+ }catch(e){el.textContent='Could not load incident history.'}
+}
+loadHistory();
+</script></body></html>
